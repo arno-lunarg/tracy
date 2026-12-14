@@ -24,7 +24,11 @@ add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/.. tracy EXCLUDE_FROM_ALL)
 set(LAYER_NAME VkLayer_tracy_profiler)
 set(LAYER_OUTPUT_DIR ${CMAKE_CURRENT_BINARY_DIR}/layer/$<CONFIG>)
 
-add_library(${LAYER_NAME} MODULE src/TracyVkLayer.cpp)
+add_library(${LAYER_NAME} MODULE
+    src/TracyVkIntercepts.cpp
+    src/TracyVkIntercepts.hpp
+    src/TracyVkLayer.cpp
+)
 target_compile_features(${LAYER_NAME} PRIVATE cxx_std_17)
 target_compile_definitions(${LAYER_NAME} PRIVATE VK_NO_PROTOTYPES)
 target_link_libraries(${LAYER_NAME} PRIVATE Vulkan::Headers TracyClient)

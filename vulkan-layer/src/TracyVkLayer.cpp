@@ -1,10 +1,13 @@
 // Vulkan layer sending information about the Vulkan API usage of an application to Tracy. See README.md.
+//
+// This file only has what is needed to be a layer: loader interface, layer chain, and lifetime of the instances, of the
+// devices and of the profiler. The functions intercepted to send information to Tracy are in TracyVkIntercepts.cpp.
 
-#include <inttypes.h>
+#include "TracyVkIntercepts.hpp"
+
 #include <mutex>
 #include <shared_mutex>
 #include <stdint.h>
-#include <stdio.h>
 #include <string.h>
 #include <unordered_map>
 
@@ -33,7 +36,7 @@ struct DeviceData
 {
     PFN_vkGetDeviceProcAddr GetDeviceProcAddr;
     PFN_vkDestroyDevice DestroyDevice;
-    PFN_vkCreateGraphicsPipelines CreateGraphicsPipelines;
+    DeviceDispatch dispatch;
 };
 
 // The first field of a dispatchable handle is a pointer to the loader dispatch table. It is shared by an instance and
@@ -164,7 +167,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice( VkPhysicalDevice physicalDevice, co
     DeviceData data;
     data.GetDeviceProcAddr = getDeviceProcAddr;
     data.DestroyDevice = (PFN_vkDestroyDevice)getDeviceProcAddr( *pDevice, "vkDestroyDevice" );
-    data.CreateGraphicsPipelines = (PFN_vkCreateGraphicsPipelines)getDeviceProcAddr( *pDevice, "vkCreateGraphicsPipelines" );
+    data.dispatch = LoadDeviceDispatch( *pDevice, getDeviceProcAddr );
     s_devices.Add( GetDispatchKey( *pDevice ), data );
     return res;
 }
@@ -176,50 +179,31 @@ VKAPI_ATTR void VKAPI_CALL DestroyDevice( VkDevice device, const VkAllocationCal
     data.DestroyDevice( device, pAllocator );
 }
 
-VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines( VkDevice device, VkPipelineCache pipelineCache, uint32_t createInfoCount, const VkGraphicsPipelineCreateInfo* pCreateInfos, const VkAllocationCallbacks* pAllocator, VkPipeline* pPipelines )
-{
-    const auto data = s_devices.Get( GetDispatchKey( device ) );
-    const auto res = data.CreateGraphicsPipelines( device, pipelineCache, createInfoCount, pCreateInfos, pAllocator, pPipelines );
-
-    // One call can create many pipelines. The ones that failed to be created are reported as null handles.
-    if( TracyCIsStarted )
-    {
-        for( uint32_t i = 0; i < createInfoCount; i++ )
-        {
-            char msg[64];
-            const auto size = snprintf( msg, sizeof( msg ), "tracy vulkan layer test 0x%" PRIx64, (uint64_t)pPipelines[i] );
-            TracyCMessage( msg, (size_t)size );
-        }
-    }
-    return res;
-}
-
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetInstanceProcAddr( VkInstance instance, const char* pName );
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDeviceProcAddr( VkDevice device, const char* pName );
 
-struct Intercept
+struct LayerFunction
 {
     const char* name;
     PFN_vkVoidFunction function;
 };
 
-const Intercept InstanceIntercepts[] = {
+const LayerFunction InstanceFunctions[] = {
     { "vkGetInstanceProcAddr", (PFN_vkVoidFunction)GetInstanceProcAddr },
     { "vkCreateInstance", (PFN_vkVoidFunction)CreateInstance },
     { "vkDestroyInstance", (PFN_vkVoidFunction)DestroyInstance },
     { "vkCreateDevice", (PFN_vkVoidFunction)CreateDevice },
 };
 
-const Intercept DeviceIntercepts[] = {
+const LayerFunction DeviceFunctions[] = {
     { "vkGetDeviceProcAddr", (PFN_vkVoidFunction)GetDeviceProcAddr },
     { "vkDestroyDevice", (PFN_vkVoidFunction)DestroyDevice },
-    { "vkCreateGraphicsPipelines", (PFN_vkVoidFunction)CreateGraphicsPipelines },
 };
 
 template<size_t N>
-PFN_vkVoidFunction FindIntercept( const Intercept ( &intercepts )[N], const char* pName )
+PFN_vkVoidFunction FindLayerFunction( const LayerFunction ( &functions )[N], const char* pName )
 {
-    for( const auto& v : intercepts )
+    for( const auto& v : functions )
     {
         if( strcmp( v.name, pName ) == 0 ) return v.function;
     }
@@ -228,19 +212,23 @@ PFN_vkVoidFunction FindIntercept( const Intercept ( &intercepts )[N], const char
 
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetInstanceProcAddr( VkInstance instance, const char* pName )
 {
-    if( const auto function = FindIntercept( InstanceIntercepts, pName ) ) return function;
-    if( const auto function = FindIntercept( DeviceIntercepts, pName ) ) return function;
+    if( const auto function = FindLayerFunction( InstanceFunctions, pName ) ) return function;
+    if( const auto function = FindLayerFunction( DeviceFunctions, pName ) ) return function;
+    if( const auto function = FindDeviceIntercept( pName ) ) return function;
     if( instance == VK_NULL_HANDLE ) return nullptr;
     return s_instances.Get( GetDispatchKey( instance ) ).GetInstanceProcAddr( instance, pName );
 }
 
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDeviceProcAddr( VkDevice device, const char* pName )
 {
-    if( const auto function = FindIntercept( DeviceIntercepts, pName ) ) return function;
+    if( const auto function = FindLayerFunction( DeviceFunctions, pName ) ) return function;
+    if( const auto function = FindDeviceIntercept( pName ) ) return function;
     return s_devices.Get( GetDispatchKey( device ) ).GetDeviceProcAddr( device, pName );
 }
 
 }
+
+DeviceDispatch GetDeviceDispatch( void* dispatchableHandle ) { return s_devices.Get( GetDispatchKey( dispatchableHandle ) ).dispatch; }
 
 // The only symbol the loader looks up by name, everything else is reached through the functions returned here.
 extern "C" LAYER_EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkNegotiateLoaderLayerInterfaceVersion( VkNegotiateLayerInterface* pVersionStruct )
