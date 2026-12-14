@@ -1,0 +1,11 @@
+{
+    "file_format_version": "1.2.0",
+    "layer": {
+        "name": "VK_LAYER_TRACY_profiler",
+        "type": "GLOBAL",
+        "library_path": "@LAYER_LIBRARY_PATH@",
+        "api_version": "@Vulkan_VERSION@",
+        "implementation_version": "1",
+        "description": "Sends information about Vulkan API usage to the Tracy profiler"
+    }
+}
