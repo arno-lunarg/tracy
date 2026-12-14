@@ -18,6 +18,7 @@ manual/t*.blg
 manual/t*.fdb_latexmk
 manual/t*.fls
 manual/tracy.md
+/*/build/
 profiler/build-appimage
 .deps/
 .dirstamp
